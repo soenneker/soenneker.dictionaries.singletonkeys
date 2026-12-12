@@ -11,7 +11,7 @@ namespace Soenneker.Dictionaries.SingletonKeys;
 internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
 {
     private const int _stripeCount = 64;
-    private readonly AsyncLock[] _locks = CreateLocks();
+    private readonly AsyncLock?[] _locks = new AsyncLock?[_stripeCount];
     private readonly IEqualityComparer<TKey> _comparer;
 
     internal StripedAsyncLocks(IEqualityComparer<TKey>? comparer = null)
@@ -22,7 +22,7 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
     internal AsyncLock For(TKey key)
     {
         int hash = _comparer.GetHashCode(key) & int.MaxValue;
-        return _locks[hash & (_stripeCount - 1)];
+        return GetStripe(hash & (_stripeCount - 1));
     }
 
     internal async ValueTask<AllReleaser> LockAll(CancellationToken cancellationToken = default)
@@ -33,7 +33,7 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
         try
         {
             for (; acquired < _locks.Length; acquired++)
-                releasers[acquired] = await _locks[acquired].Lock(cancellationToken).NoSync();
+                releasers[acquired] = await GetStripe(acquired).Lock(cancellationToken).NoSync();
 
             return new AllReleaser(releasers, acquired);
         }
@@ -52,7 +52,7 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
         try
         {
             for (; acquired < _locks.Length; acquired++)
-                releasers[acquired] = _locks[acquired].LockSync(cancellationToken);
+                releasers[acquired] = GetStripe(acquired).LockSync(cancellationToken);
 
             return new AllReleaser(releasers, acquired);
         }
@@ -63,13 +63,8 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
         }
     }
 
-    private static AsyncLock[] CreateLocks()
-    {
-        var result = new AsyncLock[_stripeCount];
-        for (var i = 0; i < result.Length; i++)
-            result[i] = new AsyncLock();
-        return result;
-    }
+    // Global operations must publish and acquire even unused stripes to exclude first-time writers.
+    private AsyncLock GetStripe(int index) => LazyInitializer.EnsureInitialized(ref _locks[index], static () => new AsyncLock());
 
     private static void DisposeReverse(Releaser[] releasers, int count)
     {
