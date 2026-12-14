@@ -542,18 +542,16 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> : ISingletonKeyDic
         if (!_disposed.TrySetTrue())
             return;
 
-        using (_locks.LockAllSync())
+        _locks.WaitForWritersSync();
+        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+        _dictionary = null;
+        if (dict is null || dict.IsEmpty)
+            return;
+
+        foreach (KeyValuePair<TKey, TValue> pair in dict)
         {
-            ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-            _dictionary = null;
-
-            if (dict is null || dict.IsEmpty)
-                return;
-
-            foreach (TValue value in dict.Values)
-            {
+            if (dict.TryRemove(pair.Key, out TValue? value))
                 DisposeRemovedInstanceSync(value);
-            }
         }
     }
 
@@ -562,19 +560,16 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> : ISingletonKeyDic
         if (!_disposed.TrySetTrue())
             return;
 
-        using (await _locks.LockAll().NoSync())
+        await _locks.WaitForWriters().NoSync();
+        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+        _dictionary = null;
+        if (dict is null || dict.IsEmpty)
+            return;
+
+        foreach (KeyValuePair<TKey, TValue> pair in dict)
         {
-            ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-            _dictionary = null;
-
-            if (dict is null || dict.IsEmpty)
-                return;
-
-            foreach (TValue value in dict.Values)
-            {
-                await DisposeRemovedInstance(value)
-                    .NoSync();
-            }
+            if (dict.TryRemove(pair.Key, out TValue? value))
+                await DisposeRemovedInstance(value).NoSync();
         }
     }
 

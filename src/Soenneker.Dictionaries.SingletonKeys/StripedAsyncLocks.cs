@@ -63,7 +63,31 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
         }
     }
 
-    // Global operations must publish and acquire even unused stripes to exclude first-time writers.
+    // Called only after publishing the disposed flag. Writers recheck that flag under
+    // their stripe, so only already-published stripes can have an active writer.
+    internal async ValueTask WaitForWriters()
+    {
+        for (int i = 0; i < _locks.Length; i++)
+        {
+            if (Volatile.Read(ref _locks[i]) is not { } stripe)
+                continue;
+
+            using var held = await stripe.Lock().NoSync();
+        }
+    }
+
+    internal void WaitForWritersSync()
+    {
+        for (int i = 0; i < _locks.Length; i++)
+        {
+            if (Volatile.Read(ref _locks[i]) is not { } stripe)
+                continue;
+
+            using var held = stripe.LockSync();
+        }
+    }
+
+    // Snapshots and clears must also exclude first-time writers on unused stripes.
     private AsyncLock GetStripe(int index) => LazyInitializer.EnsureInitialized(ref _locks[index], static () => new AsyncLock());
 
     private static void DisposeReverse(Releaser[] releasers, int count)
