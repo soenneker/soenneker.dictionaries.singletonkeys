@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,12 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
     {
         _comparer = comparer ?? EqualityComparer<TKey>.Default;
     }
+
+    // Writers already serialize through at most one active writer per stripe.
+    internal ConcurrentDictionary<TKey, TValue> CreateDictionary<TValue>() =>
+        Environment.ProcessorCount <= _stripeCount
+            ? new ConcurrentDictionary<TKey, TValue>(_comparer)
+            : new ConcurrentDictionary<TKey, TValue>(_stripeCount, Environment.ProcessorCount, _comparer);
 
     internal AsyncLock For(TKey key)
     {
@@ -103,7 +110,8 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
         }
     }
 
-    internal sealed class AllReleaser : IDisposable
+    // Each lock-all result is consumed directly by one using statement.
+    internal struct AllReleaser : IDisposable
     {
         private Releaser[]? _releasers;
         private readonly int _count;

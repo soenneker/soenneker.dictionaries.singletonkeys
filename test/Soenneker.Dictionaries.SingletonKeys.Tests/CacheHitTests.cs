@@ -14,6 +14,41 @@ public class CacheHitTests
         if (!condition) throw new InvalidOperationException(message);
     }
     [Test]
+    public async Task Canceled_snapshot_releases_acquired_stripes(CancellationToken cancellationToken)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var dictionary = new SingletonKeyDictionary<int, string>(key =>
+        {
+            started.SetResult();
+            return new ValueTask<string>(finish.Task);
+        });
+
+        Task<string> writer = dictionary.Get(42, cancellationToken).AsTask();
+        await started.Task.WaitAsync(cancellationToken);
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            var snapshot = dictionary.GetAll(stop.Token);
+            stop.Cancel();
+            try
+            {
+                await snapshot;
+                throw new InvalidOperationException("The snapshot did not wait for the writer.");
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        finally
+        {
+            finish.TrySetResult("ready");
+        }
+
+        await writer;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Check((await dictionary.GetAll(timeout.Token))[42] == "ready", "A canceled snapshot retained a stripe.");
+    }
+
+    [Test]
     public async ValueTask SingletonCacheInitializesOnceAndHitsDoNotInvokeFactories(CancellationToken cancellationToken)
     {
         int calls = 0;
@@ -24,5 +59,29 @@ public class CacheHitTests
         await using var args = new SingletonKeyDictionary<string, string, int>(static (_, n) => n.ToString());
         Check(await args.Get("x", 42, cancellationToken: cancellationToken) == "42", "Argument was not passed to factory");
         Check(await args.Get("x", () => throw new Exception("must not evaluate"), cancellationToken: cancellationToken) == "42", "Hit evaluated arguments");
+    }
+
+    [Test]
+    public async Task ConcurrentGrowthPreservesComparersAndSingleInitialization(CancellationToken cancellationToken)
+    {
+        const int count = 1024;
+        int calls = 0;
+        await using var plain = new SingletonKeyDictionary<string, int>(_ => Interlocked.Increment(ref calls), StringComparer.OrdinalIgnoreCase);
+        await using var one = new SingletonKeyDictionary<string, int, int>(static (_, value) => value, StringComparer.OrdinalIgnoreCase);
+        await using var two = new SingletonKeyDictionary<string, int, int, int>(static (_, a, b) => a + b, StringComparer.OrdinalIgnoreCase);
+
+        await Parallel.ForAsync(0, count * 4, cancellationToken, async (index, token) =>
+        {
+            int n = index % count;
+            string key = (index / count % 2 == 0 ? "key" : "KEY") + n;
+            await plain.Get(key, token);
+            Check(await one.Get(key, n, token) == n, "Unexpected one-argument value");
+            Check(two.GetSync(key, n, 1, token) == n + 1, "Unexpected two-argument value");
+        });
+
+        Check(calls == count, "Duplicate factory invocation during growth");
+        Check(one.GetAllSync().Count == count && two.GetAllSync().Count == count, "Comparer lost during growth");
+        await plain.Clear(cancellationToken);
+        Check(!plain.TryGet("key0", out _), "Clear left an existing entry");
     }
 }

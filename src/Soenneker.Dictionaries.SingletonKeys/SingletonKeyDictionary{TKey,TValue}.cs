@@ -39,7 +39,7 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     {
         comparer ??= EqualityComparer<TKey>.Default;
         _locks = new StripedAsyncLocks<TKey>(comparer);
-        _dictionary = new ConcurrentDictionary<TKey, TValue>(comparer);
+        _dictionary = _locks.CreateDictionary<TValue>();
     }
 
     public SingletonKeyDictionary(Func<TKey, ValueTask<TValue>> func) : this(func, comparer: null)
@@ -431,11 +431,13 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
         }
     }
 
-    private async ValueTask<TValue> TryAddOrGetExisting(TKey key, TValue created, ConcurrentDictionary<TKey, TValue> dict)
+    private static ValueTask<TValue> TryAddOrGetExisting(TKey key, TValue created, ConcurrentDictionary<TKey, TValue> dict)
     {
-        if (dict.TryAdd(key, created))
-            return created;
+        return dict.TryAdd(key, created) ? new ValueTask<TValue>(created) : DisposeDuplicate(key, created, dict);
+    }
 
+    private static async ValueTask<TValue> DisposeDuplicate(TKey key, TValue created, ConcurrentDictionary<TKey, TValue> dict)
+    {
         if (dict.TryGetValue(key, out TValue? existing))
         {
             await DisposeRemovedInstance(created)
@@ -478,18 +480,15 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
         }
     }
 
-    private static async ValueTask DisposeRemovedInstance(TValue instance)
+    private static ValueTask DisposeRemovedInstance(TValue instance)
     {
-        switch (instance)
-        {
-            case IAsyncDisposable asyncDisposable:
-                await asyncDisposable.DisposeAsync()
-                                     .NoSync();
-                break;
-            case IDisposable disposable:
-                disposable.Dispose();
-                break;
-        }
+        if (instance is IAsyncDisposable asyncDisposable)
+            return asyncDisposable.DisposeAsync();
+
+        if (instance is IDisposable disposable)
+            disposable.Dispose();
+
+        return ValueTask.CompletedTask;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
