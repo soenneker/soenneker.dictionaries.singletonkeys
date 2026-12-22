@@ -15,12 +15,6 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> where TKey : notnu
     public async ValueTask<Dictionary<TKey, TValue>> GetAll(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        if (_dictionary is null)
-        {
-            if (cancellationToken.IsCancellationRequested)
-                await ValueTask.FromCanceled(cancellationToken);
-            return new();
-        }
 
         using (await _locks.LockAll(cancellationToken)
                           .NoSync())
@@ -39,12 +33,6 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> where TKey : notnu
     public async ValueTask<List<TKey>> GetKeys(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        if (_dictionary is null)
-        {
-            if (cancellationToken.IsCancellationRequested)
-                await ValueTask.FromCanceled(cancellationToken);
-            return new();
-        }
 
         using (await _locks.LockAll(cancellationToken)
                           .NoSync())
@@ -63,12 +51,6 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> where TKey : notnu
     public async ValueTask<List<TValue>> GetValues(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        if (_dictionary is null)
-        {
-            if (cancellationToken.IsCancellationRequested)
-                await ValueTask.FromCanceled(cancellationToken);
-            return new();
-        }
 
         using (await _locks.LockAll(cancellationToken)
                           .NoSync())
@@ -86,8 +68,6 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> where TKey : notnu
     public Dictionary<TKey, TValue> GetAllSync()
     {
         ThrowIfDisposed();
-        if (_dictionary is null)
-            return new();
 
         using (_locks.LockAllSync())
         {
@@ -104,8 +84,6 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> where TKey : notnu
     public List<TKey> GetKeysSync()
     {
         ThrowIfDisposed();
-        if (_dictionary is null)
-            return new();
 
         using (_locks.LockAllSync())
         {
@@ -122,8 +100,6 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1> where TKey : notnu
     public List<TValue> GetValuesSync()
     {
         ThrowIfDisposed();
-        if (_dictionary is null)
-            return new();
 
         using (_locks.LockAllSync())
         {

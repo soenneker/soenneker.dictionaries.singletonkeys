@@ -14,7 +14,7 @@ namespace Soenneker.Dictionaries.SingletonKeys;
 
 public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDictionary<TKey, TValue> where TKey : notnull
 {
-    private volatile ConcurrentDictionary<TKey, TValue>? _dictionary;
+    private ConcurrentDictionary<TKey, TValue>? _dictionary;
     private readonly StripedAsyncLocks<TKey> _locks;
 
     private Func<TKey, CancellationToken, ValueTask<TValue>>? _asyncKeyTokenFunc;
@@ -39,6 +39,7 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     {
         comparer ??= EqualityComparer<TKey>.Default;
         _locks = new StripedAsyncLocks<TKey>(comparer);
+        _dictionary = _locks.CreateDictionary<TValue>();
     }
 
     public SingletonKeyDictionary(Func<TKey, ValueTask<TValue>> func) : this(func, comparer: null)
@@ -105,14 +106,8 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGet(TKey key, out TValue? value)
     {
-        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-        ThrowIfDisposed();
-        if (dict is not null)
-            return dict.TryGetValue(key, out value);
-
-        ArgumentNullException.ThrowIfNull(key);
-        value = default;
-        return false;
+        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+        return dict.TryGetValue(key, out value);
     }
 
     public ValueTask<TValue> GetCore(TKey key, CancellationToken cancellationToken)
@@ -322,26 +317,19 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     public bool RemoveSync(TKey key, CancellationToken cancellationToken = default) => TryRemoveAndDisposeSync(key);
     public async ValueTask<bool> Evict(TKey key, CancellationToken cancellationToken = default)
     {
-        if (TryRemove(key, out TValue? instance))
+        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+
+        if (dict.TryRemove(key, out TValue? instance))
         {
             await DisposeRemovedInstance(instance)
                 .NoSync();
             return true;
         }
 
-        // Without storage there cannot be a pending factory on this stripe.
-        if (_dictionary is null)
-        {
-            if (cancellationToken.IsCancellationRequested)
-                await ValueTask.FromCanceled(cancellationToken);
-            ThrowIfDisposed();
-            return false;
-        }
-
         using (await _locks.For(key).Lock(cancellationToken)
                           .NoSync())
         {
-            ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+            dict = GetDictionaryOrThrow();
 
             if (!dict.TryRemove(key, out instance))
                 return false;
@@ -355,23 +343,17 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
 
     public bool EvictSync(TKey key, CancellationToken cancellationToken = default)
     {
-        if (TryRemove(key, out TValue? instance))
+        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+
+        if (dict.TryRemove(key, out TValue? instance))
         {
             DisposeRemovedInstanceSync(instance);
             return true;
         }
 
-        // Without storage there cannot be a pending factory on this stripe.
-        if (_dictionary is null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ThrowIfDisposed();
-            return false;
-        }
-
         using (_locks.For(key).LockSync(cancellationToken))
         {
-            ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+            dict = GetDictionaryOrThrow();
 
             if (!dict.TryRemove(key, out instance))
                 return false;
@@ -383,19 +365,15 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryRemove(TKey key, out TValue? value)
     {
-        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-        ThrowIfDisposed();
-        if (dict is not null)
-            return dict.TryRemove(key, out value);
-
-        ArgumentNullException.ThrowIfNull(key);
-        value = default;
-        return false;
+        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+        return dict.TryRemove(key, out value);
     }
 
     public async ValueTask<bool> TryRemoveAndDispose(TKey key)
     {
-        if (TryRemove(key, out TValue? instance))
+        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+
+        if (dict.TryRemove(key, out TValue? instance))
         {
             await DisposeRemovedInstance(instance).NoSync();
             return true;
@@ -406,7 +384,9 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
 
     public bool TryRemoveAndDisposeSync(TKey key)
     {
-        if (TryRemove(key, out TValue? instance))
+        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
+
+        if (dict.TryRemove(key, out TValue? instance))
         {
             DisposeRemovedInstanceSync(instance);
             return true;
@@ -421,7 +401,8 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
             return;
 
         _locks.WaitForWritersSync();
-        ConcurrentDictionary<TKey, TValue>? dict = DetachDictionary();
+        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+        _dictionary = null;
         if (dict is null || dict.IsEmpty)
             return;
 
@@ -438,7 +419,8 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
             return;
 
         await _locks.WaitForWriters().NoSync();
-        ConcurrentDictionary<TKey, TValue>? dict = DetachDictionary();
+        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+        _dictionary = null;
         if (dict is null || dict.IsEmpty)
             return;
 
@@ -484,7 +466,7 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
         throw new InvalidOperationException("Unable to add or retrieve an existing singleton value.");
     }
 
-    private static void DisposeRemovedInstanceSync(TValue? instance)
+    private static void DisposeRemovedInstanceSync(TValue instance)
     {
         switch (instance)
         {
@@ -498,7 +480,7 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
         }
     }
 
-    private static ValueTask DisposeRemovedInstance(TValue? instance)
+    private static ValueTask DisposeRemovedInstance(TValue instance)
     {
         if (instance is IAsyncDisposable asyncDisposable)
             return asyncDisposable.DisposeAsync();
@@ -513,30 +495,11 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     private ConcurrentDictionary<TKey, TValue> GetDictionaryOrThrow()
     {
         ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+
         if (dict is null || _disposed.Value)
-            return InitializeDictionary();
+            throw new ObjectDisposedException(nameof(SingletonKeyDictionary<TKey, TValue>));
 
         return dict;
-    }
-
-    private ConcurrentDictionary<TKey, TValue> InitializeDictionary()
-    {
-        // Coordinate the first allocation with disposal without locking populated reads.
-        lock (_locks)
-        {
-            ThrowIfDisposed();
-            return _dictionary ??= _locks.CreateDictionary<TValue>();
-        }
-    }
-
-    private ConcurrentDictionary<TKey, TValue>? DetachDictionary()
-    {
-        lock (_locks)
-        {
-            ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-            _dictionary = null;
-            return dict;
-        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

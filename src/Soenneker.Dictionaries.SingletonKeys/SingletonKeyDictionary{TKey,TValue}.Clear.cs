@@ -13,12 +13,6 @@ public partial class SingletonKeyDictionary<TKey, TValue> where TKey : notnull
     /// </summary>
     public void ClearSync()
     {
-        if (_dictionary is null)
-        {
-            ThrowIfDisposed();
-            return;
-        }
-
         using (_locks.LockAllSync())
         {
             ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
@@ -41,14 +35,6 @@ public partial class SingletonKeyDictionary<TKey, TValue> where TKey : notnull
     /// <returns>A task that represents the asynchronous operation.</returns>
     public async ValueTask Clear(CancellationToken cancellationToken = default)
     {
-        if (_dictionary is null)
-        {
-            if (cancellationToken.IsCancellationRequested)
-                await ValueTask.FromCanceled(cancellationToken);
-            ThrowIfDisposed();
-            return;
-        }
-
         using (await _locks.LockAll(cancellationToken)
                           .NoSync())
         {
