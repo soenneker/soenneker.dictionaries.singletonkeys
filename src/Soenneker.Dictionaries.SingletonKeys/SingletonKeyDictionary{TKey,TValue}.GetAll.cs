@@ -18,7 +18,8 @@ public partial class SingletonKeyDictionary<TKey, TValue>
         ThrowIfDisposed();
         if (_dictionary is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                await ValueTask.FromCanceled(cancellationToken);
             return new();
         }
 
@@ -40,7 +41,8 @@ public partial class SingletonKeyDictionary<TKey, TValue>
         ThrowIfDisposed();
         if (_dictionary is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                await ValueTask.FromCanceled(cancellationToken);
             return new();
         }
 
@@ -62,7 +64,8 @@ public partial class SingletonKeyDictionary<TKey, TValue>
         ThrowIfDisposed();
         if (_dictionary is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                await ValueTask.FromCanceled(cancellationToken);
             return new();
         }
 

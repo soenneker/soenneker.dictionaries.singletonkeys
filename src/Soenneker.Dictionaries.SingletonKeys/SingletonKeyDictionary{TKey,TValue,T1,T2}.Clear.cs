@@ -43,7 +43,8 @@ public partial class SingletonKeyDictionary<TKey, TValue, T1, T2> where TKey : n
     {
         if (_dictionary is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                await ValueTask.FromCanceled(cancellationToken);
             ThrowIfDisposed();
             return;
         }

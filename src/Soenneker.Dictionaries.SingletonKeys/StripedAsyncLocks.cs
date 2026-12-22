@@ -12,7 +12,7 @@ namespace Soenneker.Dictionaries.SingletonKeys;
 internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
 {
     private const int _stripeCount = 64;
-    private readonly AsyncLock?[] _locks = new AsyncLock?[_stripeCount];
+    private AsyncLock?[] _locks = [];
     private readonly IEqualityComparer<TKey> _comparer;
 
     internal StripedAsyncLocks(IEqualityComparer<TKey>? comparer = null)
@@ -21,10 +21,14 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
     }
 
     // Writers already serialize through at most one active writer per stripe.
-    internal ConcurrentDictionary<TKey, TValue> CreateDictionary<TValue>() =>
-        Environment.ProcessorCount <= _stripeCount
+    internal ConcurrentDictionary<TKey, TValue> CreateDictionary<TValue>()
+    {
+        // The owner serializes initialization and publishes the dictionary after its stripes.
+        Volatile.Write(ref _locks, new AsyncLock?[_stripeCount]);
+        return Environment.ProcessorCount <= _stripeCount
             ? new ConcurrentDictionary<TKey, TValue>(_comparer)
             : new ConcurrentDictionary<TKey, TValue>(_stripeCount, Environment.ProcessorCount, _comparer);
+    }
 
     internal AsyncLock For(TKey key)
     {
@@ -80,9 +84,10 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
     // their stripe, so only already-published stripes can have an active writer.
     internal async ValueTask WaitForWriters()
     {
-        for (int i = 0; i < _locks.Length; i++)
+        AsyncLock?[] locks = Volatile.Read(ref _locks);
+        for (int i = 0; i < locks.Length; i++)
         {
-            if (Volatile.Read(ref _locks[i]) is not { } stripe)
+            if (Volatile.Read(ref locks[i]) is not { } stripe)
                 continue;
 
             using var held = await stripe.Lock().NoSync();
@@ -91,9 +96,10 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
 
     internal void WaitForWritersSync()
     {
-        for (int i = 0; i < _locks.Length; i++)
+        AsyncLock?[] locks = Volatile.Read(ref _locks);
+        for (int i = 0; i < locks.Length; i++)
         {
-            if (Volatile.Read(ref _locks[i]) is not { } stripe)
+            if (Volatile.Read(ref locks[i]) is not { } stripe)
                 continue;
 
             using var held = stripe.LockSync();

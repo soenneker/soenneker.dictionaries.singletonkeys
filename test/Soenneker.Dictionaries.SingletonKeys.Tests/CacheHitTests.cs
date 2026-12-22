@@ -14,6 +14,28 @@ public class CacheHitTests
         if (!condition) throw new InvalidOperationException(message);
     }
     [Test]
+    public async Task Missing_removals_and_evictions_preserve_first_use(CancellationToken cancellationToken)
+    {
+        using var cache = new SingletonKeyDictionary<string, int>(static key => key.Length);
+        Check(!cache.TryRemove("key", out int missing) && missing == 0, "Unexpected removed value.");
+        Check(!cache.RemoveSync("key") && !await cache.Remove("key"), "Removed an absent entry.");
+        Check(!cache.EvictSync("key", cancellationToken) && !await cache.Evict("key", cancellationToken), "Evicted an absent entry.");
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        try
+        {
+            await cache.Evict("missing", stop.Token);
+            throw new InvalidOperationException("An empty eviction ignored cancellation.");
+        }
+        catch (TaskCanceledException exception) when (exception.CancellationToken == stop.Token)
+        {
+        }
+
+        Check(await cache.Get("key", cancellationToken) == 3, "First insertion failed.");
+        Check(cache.TryRemove("key", out int value) && value == 3, "Removal lost the value.");
+    }
+
+    [Test]
     public async Task Concurrent_first_use_preserves_key_comparison_and_disposal(CancellationToken cancellationToken)
     {
         int calls = 0;
@@ -29,7 +51,7 @@ public class CacheHitTests
             await dictionary.GetKeys(stop.Token);
             throw new InvalidOperationException("An empty snapshot ignored cancellation.");
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        catch (TaskCanceledException exception) when (exception.CancellationToken == stop.Token)
         {
         }
 
