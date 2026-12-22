@@ -16,6 +16,11 @@ public partial class SingletonKeyDictionary<TKey, TValue>
     public async ValueTask<Dictionary<TKey, TValue>> GetAll(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
+        if (_dictionary is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new();
+        }
 
         using (await _locks.LockAll(cancellationToken).NoSync())
         {
@@ -33,6 +38,11 @@ public partial class SingletonKeyDictionary<TKey, TValue>
     public async ValueTask<List<TKey>> GetKeys(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
+        if (_dictionary is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new();
+        }
 
         using (await _locks.LockAll(cancellationToken).NoSync())
         {
@@ -50,6 +60,11 @@ public partial class SingletonKeyDictionary<TKey, TValue>
     public async ValueTask<List<TValue>> GetValues(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
+        if (_dictionary is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new();
+        }
 
         using (await _locks.LockAll(cancellationToken).NoSync())
         {
@@ -66,6 +81,8 @@ public partial class SingletonKeyDictionary<TKey, TValue>
     public Dictionary<TKey, TValue> GetAllSync()
     {
         ThrowIfDisposed();
+        if (_dictionary is null)
+            return new();
 
         using (_locks.LockAllSync())
         {
@@ -82,6 +99,8 @@ public partial class SingletonKeyDictionary<TKey, TValue>
     public List<TKey> GetKeysSync()
     {
         ThrowIfDisposed();
+        if (_dictionary is null)
+            return new();
 
         using (_locks.LockAllSync())
         {
@@ -98,6 +117,8 @@ public partial class SingletonKeyDictionary<TKey, TValue>
     public List<TValue> GetValuesSync()
     {
         ThrowIfDisposed();
+        if (_dictionary is null)
+            return new();
 
         using (_locks.LockAllSync())
         {

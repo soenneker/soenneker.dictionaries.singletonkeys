@@ -14,6 +14,50 @@ public class CacheHitTests
         if (!condition) throw new InvalidOperationException(message);
     }
     [Test]
+    public async Task Concurrent_first_use_preserves_key_comparison_and_disposal(CancellationToken cancellationToken)
+    {
+        int calls = 0;
+        var dictionary = new SingletonKeyDictionary<string, int>(_ => Interlocked.Increment(ref calls), StringComparer.OrdinalIgnoreCase);
+        Check(!dictionary.TryGet("missing", out _), "An empty dictionary returned an entry.");
+        dictionary.ClearSync();
+        await dictionary.Clear(cancellationToken);
+        Check(dictionary.GetAllSync().Count == 0 && (await dictionary.GetValues(cancellationToken)).Count == 0, "Unexpected snapshot contents.");
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        try
+        {
+            await dictionary.GetKeys(stop.Token);
+            throw new InvalidOperationException("An empty snapshot ignored cancellation.");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+        }
+
+        try
+        {
+            await Parallel.ForAsync(0, 128, cancellationToken, async (i, token) =>
+            {
+                int value = await dictionary.Get(i % 2 == 0 ? "first" : "FIRST", token);
+                Check(value == 1, "Duplicate first initialization.");
+            });
+        }
+        finally
+        {
+            await dictionary.DisposeAsync();
+        }
+
+        try
+        {
+            dictionary.GetSync("second");
+            throw new InvalidOperationException("A disposed dictionary was reinitialized.");
+        }
+        catch (ObjectDisposedException)
+        {
+            Check(calls == 1, "The factory ran after disposal.");
+        }
+    }
+
+    [Test]
     public async Task Canceled_snapshot_releases_acquired_stripes(CancellationToken cancellationToken)
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

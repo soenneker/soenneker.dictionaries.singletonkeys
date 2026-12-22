@@ -14,7 +14,7 @@ namespace Soenneker.Dictionaries.SingletonKeys;
 
 public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDictionary<TKey, TValue> where TKey : notnull
 {
-    private ConcurrentDictionary<TKey, TValue>? _dictionary;
+    private volatile ConcurrentDictionary<TKey, TValue>? _dictionary;
     private readonly StripedAsyncLocks<TKey> _locks;
 
     private Func<TKey, CancellationToken, ValueTask<TValue>>? _asyncKeyTokenFunc;
@@ -39,7 +39,6 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     {
         comparer ??= EqualityComparer<TKey>.Default;
         _locks = new StripedAsyncLocks<TKey>(comparer);
-        _dictionary = _locks.CreateDictionary<TValue>();
     }
 
     public SingletonKeyDictionary(Func<TKey, ValueTask<TValue>> func) : this(func, comparer: null)
@@ -106,8 +105,14 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGet(TKey key, out TValue? value)
     {
-        ConcurrentDictionary<TKey, TValue> dict = GetDictionaryOrThrow();
-        return dict.TryGetValue(key, out value);
+        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+        ThrowIfDisposed();
+        if (dict is not null)
+            return dict.TryGetValue(key, out value);
+
+        ArgumentNullException.ThrowIfNull(key);
+        value = default;
+        return false;
     }
 
     public ValueTask<TValue> GetCore(TKey key, CancellationToken cancellationToken)
@@ -401,8 +406,7 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
             return;
 
         _locks.WaitForWritersSync();
-        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-        _dictionary = null;
+        ConcurrentDictionary<TKey, TValue>? dict = DetachDictionary();
         if (dict is null || dict.IsEmpty)
             return;
 
@@ -419,8 +423,7 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
             return;
 
         await _locks.WaitForWriters().NoSync();
-        ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-        _dictionary = null;
+        ConcurrentDictionary<TKey, TValue>? dict = DetachDictionary();
         if (dict is null || dict.IsEmpty)
             return;
 
@@ -495,11 +498,30 @@ public partial class SingletonKeyDictionary<TKey, TValue> : ISingletonKeyDiction
     private ConcurrentDictionary<TKey, TValue> GetDictionaryOrThrow()
     {
         ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
-
         if (dict is null || _disposed.Value)
-            throw new ObjectDisposedException(nameof(SingletonKeyDictionary<TKey, TValue>));
+            return InitializeDictionary();
 
         return dict;
+    }
+
+    private ConcurrentDictionary<TKey, TValue> InitializeDictionary()
+    {
+        // Coordinate the first allocation with disposal without locking populated reads.
+        lock (_locks)
+        {
+            ThrowIfDisposed();
+            return _dictionary ??= _locks.CreateDictionary<TValue>();
+        }
+    }
+
+    private ConcurrentDictionary<TKey, TValue>? DetachDictionary()
+    {
+        lock (_locks)
+        {
+            ConcurrentDictionary<TKey, TValue>? dict = _dictionary;
+            _dictionary = null;
+            return dict;
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
