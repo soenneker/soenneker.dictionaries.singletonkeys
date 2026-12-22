@@ -40,7 +40,13 @@ internal sealed class StripedAsyncLocks<TKey> where TKey : notnull
         try
         {
             for (; acquired < _locks.Length; acquired++)
-                releasers[acquired] = await GetStripe(acquired).Lock(cancellationToken).NoSync();
+            {
+                AsyncLock stripe = GetStripe(acquired);
+                if (cancellationToken.IsCancellationRequested || !stripe.TryLock(out Releaser lease))
+                    lease = await stripe.Lock(cancellationToken).NoSync();
+
+                releasers[acquired] = lease;
+            }
 
             return new AllReleaser(releasers, acquired);
         }
