@@ -46,9 +46,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.149" />
+        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.150" />
         <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.63" />
-        <PackageReference Include="Soenneker.Enums.InitializationModes" Version="11.0.91" />
-        <PackageReference Include="Soenneker.Extensions.Enumerable" Version="11.0.735" />
+        <PackageReference Include="Soenneker.Enums.InitializationModes" Version="11.0.92" />
+        <PackageReference Include="Soenneker.Extensions.Enumerable" Version="11.0.736" />
     </ItemGroup>
 </Project>
